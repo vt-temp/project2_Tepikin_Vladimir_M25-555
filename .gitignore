@@ -1,0 +1,44 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+pip-wheel-metadata/
+.eggs/
+*.egg
+*.whl
+__pypackages__/
+
+# Caches / test / coverage
+.pytest_cache/
+.mypy_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+.ruff*
+
+# Editors / IDEs
+.vscode/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+.Icon?
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+.VolumeIcon.icns
+.DocumentRevisions-V100
+.TemporaryItems
+
+# Misc
+*.log
+*.bak
+Specification*.md
+test*.py

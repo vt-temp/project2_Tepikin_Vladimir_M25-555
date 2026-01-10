@@ -1,0 +1,33 @@
+[project]
+name = "project2-tepikin-vladimir-m25-555"
+version = "0.1.0"
+description = ""
+authors = [
+    {name = "Tepikin Vladimir"}
+]
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+]
+
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+ packages = [
+     { include = "src" },
+ ]
+ 
+[tool.poetry.scripts]
+project = "src.primitive_db.main:main"
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+exclude = ["venv", ".venv", "dist", "__pycache__"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = []
