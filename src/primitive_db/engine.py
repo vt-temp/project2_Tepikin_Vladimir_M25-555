@@ -7,14 +7,16 @@ import shlex
 from pathlib import Path
 from typing import Any, List
 
-from . import core
-from . import parser
-from . import utils
+from ..decorators import create_cacher, handle_db_errors, log_time
+from . import core, parser, utils
 
 try:
     from prettytable import PrettyTable
 except ModuleNotFoundError:  # pragma: no cover
     PrettyTable = None  # type: ignore[assignment]
+
+
+_select_cache = create_cacher()
 
 
 def welcome() -> None:
@@ -23,15 +25,30 @@ def welcome() -> None:
     print("***Операции с данными***")
     print()
     print("Функции:")
-    print('<command> insert into <имя_таблицы> values (<значение1>, <значение2>, ...) - создать запись.')
-    print('<command> select from <имя_таблицы> where <столбец> = <значение> - прочитать записи по условию.')
-    print('<command> select from <имя_таблицы> - прочитать все записи.')
-    print('<command> update <имя_таблицы> set <столбец1> = <новое_значение1> where <столбец_условия> = <значение_условия> - обновить запись.')
-    print('<command> delete from <имя_таблицы> where <столбец> = <значение> - удалить запись.')
+    print(
+        "<command> insert into <имя_таблицы> values (<значение1>, <значение2>, ...) "
+        "- создать запись."
+    )
+    print(
+        "<command> select from <имя_таблицы> where <столбец> = <значение> "
+        "- прочитать записи по условию."
+    )
+    print("<command> select from <имя_таблицы> - прочитать все записи.")
+    print(
+        "<command> update <имя_таблицы> set <столбец1> = <новое_значение1> "
+        "where <столбец_условия> = <значение_условия> - обновить запись."
+    )
+    print(
+        "<command> delete from <имя_таблицы> where <столбец> = <значение> "
+        "- удалить запись."
+    )
     print('<command> info <имя_таблицы> - вывести информацию о таблице.')
     print()
     print("Дополнительно (управление таблицами):")
-    print("<command> create_table <имя_таблицы> <столбец1:тип> <столбец2:тип> .. - создать таблицу")
+    print(
+        "<command> create_table <имя_таблицы> <столбец1:тип> <столбец2:тип> .. "
+        "- создать таблицу"
+    )
     print("<command> list_tables - показать список всех таблиц")
     print("<command> drop_table <имя_таблицы> - удалить таблицу")
     print()
@@ -55,6 +72,13 @@ def _data_file_path(table_name: str) -> Path:
     return Path(__file__).resolve().parent / "data" / f"{table_name}.json"
 
 
+def _safe_mtime_ns(path: Path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
 def _render_rows(schema: list[dict[str, str]], rows: list[dict[str, Any]]) -> None:
     if PrettyTable is None:
         raise ValueError(
@@ -69,6 +93,230 @@ def _render_rows(schema: list[dict[str, str]], rows: list[dict[str, Any]]) -> No
         table.add_row([row.get(col, "") for col in columns])
 
     print(table)
+
+
+def _where_key(
+    where_clause: dict[str, Any] | None,
+) -> tuple[tuple[str, Any], ...] | None:
+    if not where_clause:
+        return None
+    return tuple(sorted(where_clause.items(), key=lambda kv: kv[0]))
+
+
+def _invalidate_select_cache() -> None:
+    _select_cache.clear()  # type: ignore[attr-defined]
+
+
+def _compute_select(
+    *,
+    table_name: str,
+    metadata: dict,
+    where_clause: dict[str, Any] | None,
+) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    table_data = utils.load_table_data(table_name)
+    rows = core.select(table_data, where_clause=where_clause)
+    if rows is None:
+        raise ValueError("Не удалось выполнить select")
+    schema = metadata.get(table_name)
+    if not schema:
+        raise ValueError(f'Таблица "{table_name}" не существует.')
+    return schema, rows
+
+
+@log_time
+def insert(*, user_input: str, metadata: dict) -> None:
+    m = re.fullmatch(
+        r"\s*insert\s+into\s+([A-Za-z_][A-Za-z0-9_]*)\s+values\s*\((.*)\)\s*",
+        user_input,
+        flags=re.IGNORECASE,
+    )
+    if not m:
+        raise ValueError(f"Некорректное значение: {user_input}. Попробуйте снова.")
+    table_name = m.group(1)
+    values = parser.parse_values_list(m.group(2))
+    table_data = utils.load_table_data(table_name)
+    result = core.insert(metadata, table_name, values, table_data)
+    if result is None:
+        return
+    table_data, new_id = result
+    utils.save_table_data(table_name, table_data)
+    _invalidate_select_cache()
+    print(f'Запись с ID={new_id} успешно добавлена в таблицу "{table_name}".')
+
+
+@log_time
+def select(*, user_input: str, metadata: dict, meta_file: str) -> None:
+    m = re.fullmatch(
+        r"\s*select\s+from\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+where\s+(.+))?\s*",
+        user_input,
+        flags=re.IGNORECASE,
+    )
+    if not m:
+        raise ValueError(f"Некорректное значение: {user_input}. Попробуйте снова.")
+    table_name = m.group(1)
+    where_clause = parser.parse_where_clause(m.group(2)) if m.group(2) else None
+
+    data_mtime = _safe_mtime_ns(_data_file_path(table_name))
+    meta_mtime = _safe_mtime_ns(Path(meta_file))
+    cache_key = (
+        "select",
+        table_name,
+        _where_key(where_clause),
+        data_mtime,
+        meta_mtime,
+    )
+    schema, rows = _select_cache(
+        cache_key,
+        lambda: _compute_select(
+            table_name=table_name,
+            metadata=metadata,
+            where_clause=where_clause,
+        ),
+    )
+    _render_rows(schema, rows)
+
+
+@handle_db_errors
+def _process_command(user_input: str, metadata: dict, meta_file: str) -> None:
+    cmd = user_input.strip().split(maxsplit=1)[0]
+
+    if cmd == "insert":
+        insert(user_input=user_input, metadata=metadata)
+        return
+
+    if cmd == "select":
+        select(user_input=user_input, metadata=metadata, meta_file=meta_file)
+        return
+
+    if cmd == "update":
+        m = re.fullmatch(
+            r"\s*update\s+([A-Za-z_][A-Za-z0-9_]*)\s+set\s+(.+?)\s+where\s+(.+)\s*",
+            user_input,
+            flags=re.IGNORECASE,
+        )
+        if not m:
+            raise ValueError(f"Некорректное значение: {user_input}. Попробуйте снова.")
+        table_name = m.group(1)
+        set_clause = parser.parse_set_clause(m.group(2))
+        where_clause = parser.parse_where_clause(m.group(3))
+        table_data = utils.load_table_data(table_name)
+        result = core.update(
+            metadata,
+            table_name,
+            table_data,
+            set_clause=set_clause,
+            where_clause=where_clause,
+        )
+        if result is None:
+            return
+        table_data, updated_ids = result
+        utils.save_table_data(table_name, table_data)
+        _invalidate_select_cache()
+        if len(updated_ids) == 1:
+            msg = (
+                f'Запись с ID={updated_ids[0]} в таблице "{table_name}" '
+                "успешно обновлена."
+            )
+            print(msg)
+        elif len(updated_ids) > 1:
+            print(f'Обновлено записей: {len(updated_ids)} в таблице "{table_name}".')
+        else:
+            print("Записи для обновления не найдены.")
+        return
+
+    if cmd == "delete":
+        m = re.fullmatch(
+            r"\s*delete\s+from\s+([A-Za-z_][A-Za-z0-9_]*)\s+where\s+(.+)\s*",
+            user_input,
+            flags=re.IGNORECASE,
+        )
+        if not m:
+            raise ValueError(f"Некорректное значение: {user_input}. Попробуйте снова.")
+        table_name = m.group(1)
+        where_clause = parser.parse_where_clause(m.group(2))
+        table_data = utils.load_table_data(table_name)
+        result = core.delete(table_data, where_clause=where_clause)
+        if result is None:
+            return
+        table_data, deleted_ids = result
+        utils.save_table_data(table_name, table_data)
+        _invalidate_select_cache()
+        if len(deleted_ids) == 1:
+            msg = (
+                f"Запись с ID={deleted_ids[0]} успешно удалена из таблицы "
+                f'"{table_name}".'
+            )
+            print(msg)
+        elif len(deleted_ids) > 1:
+            print(f'Удалено записей: {len(deleted_ids)} из таблицы "{table_name}".')
+        else:
+            print("Записи для удаления не найдены.")
+        return
+
+    if cmd == "info":
+        m = re.fullmatch(
+            r"\s*info\s+([A-Za-z_][A-Za-z0-9_]*)\s*",
+            user_input,
+            flags=re.IGNORECASE,
+        )
+        if not m:
+            raise ValueError(f"Некорректное значение: {user_input}. Попробуйте снова.")
+        table_name = m.group(1)
+        table_data = utils.load_table_data(table_name)
+        result = core.table_info(metadata, table_name, table_data)
+        if result is None:
+            return
+        cols_display, count = result
+        print(f"Таблица: {table_name}")
+        print(f"Столбцы: {cols_display}")
+        print(f"Количество записей: {count}")
+        return
+
+    # --- Table management ---
+    args: List[str] = shlex.split(user_input)
+
+    if cmd == "create_table":
+        if len(args) < 2:
+            value = " ".join(args[1:])
+            raise ValueError(f"Некорректное значение: {value}. Попробуйте снова.")
+        table_name = args[1]
+        columns = args[2:]
+        new_metadata = core.create_table(metadata, table_name, columns)
+        if new_metadata is None:
+            return
+        utils.save_metadata(meta_file, new_metadata)
+        utils.save_table_data(table_name, [])
+        _invalidate_select_cache()
+        cols_display = ", ".join(
+            [f"{c['name']}:{c['type']}" for c in new_metadata[table_name]]
+        )
+        print(f'Таблица "{table_name}" успешно создана со столбцами: {cols_display}')
+        return
+
+    if cmd == "drop_table":
+        if len(args) != 2:
+            value = " ".join(args[1:])
+            raise ValueError(f"Некорректное значение: {value}. Попробуйте снова.")
+        table_name = args[1]
+        new_metadata = core.drop_table(metadata, table_name)
+        if new_metadata is None:
+            return
+        utils.save_metadata(meta_file, new_metadata)
+        _data_file_path(table_name).unlink(missing_ok=True)
+        _invalidate_select_cache()
+        print(f'Таблица "{table_name}" успешно удалена.')
+        return
+
+    if cmd == "list_tables":
+        tables = core.list_tables(metadata)
+        if not tables:
+            print("(нет таблиц)")
+        else:
+            for t in tables:
+                print(f"- {t}")
+        return
+
+    print(f"Функции {cmd} нет. Попробуйте снова.")
 
 
 def run() -> None:
@@ -96,178 +344,6 @@ def run() -> None:
             print_help()
             continue
 
-        # Загружаем метаданные в начале каждой итерации
         metadata = utils.load_metadata(meta_file)
-
-        # --- CRUD commands ---
-        try:
-            if cmd == "insert":
-                m = re.fullmatch(
-                    r"\s*insert\s+into\s+([A-Za-z_][A-Za-z0-9_]*)\s+values\s*\((.*)\)\s*",
-                    user_input,
-                    flags=re.IGNORECASE,
-                )
-                if not m:
-                    raise ValueError(f"Некорректное значение: {user_input}. Попробуйте снова.")
-                table_name = m.group(1)
-                values = parser.parse_values_list(m.group(2))
-                table_data = utils.load_table_data(table_name)
-                table_data, new_id = core.insert(metadata, table_name, values, table_data)
-                utils.save_table_data(table_name, table_data)
-                print(
-                    f'Запись с ID={new_id} успешно добавлена в таблицу "{table_name}".'
-                )
-                continue
-
-            if cmd == "select":
-                m = re.fullmatch(
-                    r"\s*select\s+from\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+where\s+(.+))?\s*",
-                    user_input,
-                    flags=re.IGNORECASE,
-                )
-                if not m:
-                    raise ValueError(f"Некорректное значение: {user_input}. Попробуйте снова.")
-                table_name = m.group(1)
-                where_clause = (
-                    parser.parse_where_clause(m.group(2)) if m.group(2) else None
-                )
-                table_data = utils.load_table_data(table_name)
-                rows = core.select(table_data, where_clause=where_clause)
-                schema = metadata.get(table_name)
-                if not schema:
-                    raise ValueError(f'Таблица "{table_name}" не существует.')
-                _render_rows(schema, rows)
-                continue
-
-            if cmd == "update":
-                m = re.fullmatch(
-                    r"\s*update\s+([A-Za-z_][A-Za-z0-9_]*)\s+set\s+(.+?)\s+where\s+(.+)\s*",
-                    user_input,
-                    flags=re.IGNORECASE,
-                )
-                if not m:
-                    raise ValueError(f"Некорректное значение: {user_input}. Попробуйте снова.")
-                table_name = m.group(1)
-                set_clause = parser.parse_set_clause(m.group(2))
-                where_clause = parser.parse_where_clause(m.group(3))
-                table_data = utils.load_table_data(table_name)
-                table_data, updated_ids = core.update(
-                    metadata,
-                    table_name,
-                    table_data,
-                    set_clause=set_clause,
-                    where_clause=where_clause,
-                )
-                utils.save_table_data(table_name, table_data)
-                if len(updated_ids) == 1:
-                    print(
-                        f'Запись с ID={updated_ids[0]} в таблице "{table_name}" успешно обновлена.'
-                    )
-                elif len(updated_ids) > 1:
-                    print(
-                        f'Обновлено записей: {len(updated_ids)} в таблице "{table_name}".'
-                    )
-                else:
-                    print("Записи для обновления не найдены.")
-                continue
-
-            if cmd == "delete":
-                m = re.fullmatch(
-                    r"\s*delete\s+from\s+([A-Za-z_][A-Za-z0-9_]*)\s+where\s+(.+)\s*",
-                    user_input,
-                    flags=re.IGNORECASE,
-                )
-                if not m:
-                    raise ValueError(f"Некорректное значение: {user_input}. Попробуйте снова.")
-                table_name = m.group(1)
-                where_clause = parser.parse_where_clause(m.group(2))
-                table_data = utils.load_table_data(table_name)
-                table_data, deleted_ids = core.delete(table_data, where_clause=where_clause)
-                utils.save_table_data(table_name, table_data)
-                if len(deleted_ids) == 1:
-                    print(
-                        f'Запись с ID={deleted_ids[0]} успешно удалена из таблицы "{table_name}".'
-                    )
-                elif len(deleted_ids) > 1:
-                    print(
-                        f'Удалено записей: {len(deleted_ids)} из таблицы "{table_name}".'
-                    )
-                else:
-                    print("Записи для удаления не найдены.")
-                continue
-
-            if cmd == "info":
-                m = re.fullmatch(
-                    r"\s*info\s+([A-Za-z_][A-Za-z0-9_]*)\s*",
-                    user_input,
-                    flags=re.IGNORECASE,
-                )
-                if not m:
-                    raise ValueError(f"Некорректное значение: {user_input}. Попробуйте снова.")
-                table_name = m.group(1)
-                table_data = utils.load_table_data(table_name)
-                cols_display, count = core.table_info(metadata, table_name, table_data)
-                print(f"Таблица: {table_name}")
-                print(f"Столбцы: {cols_display}")
-                print(f"Количество записей: {count}")
-                continue
-
-        except ValueError as e:
-            # Для CRUD веток и парсинга
-            print(e)
-            continue
-
-        # --- Table management (Specification2) ---
-        try:
-            args: List[str] = shlex.split(user_input)
-        except ValueError:
-            print(f"Некорректное значение: {user_input}. Попробуйте снова.")
-            continue
-
-        if cmd == "create_table":
-            if len(args) < 2:
-                print(f"Некорректное значение: {' '.join(args[1:])}. Попробуйте снова.")
-                continue
-            table_name = args[1]
-            columns = args[2:]
-            try:
-                metadata = core.create_table(metadata, table_name, columns)
-                utils.save_metadata(meta_file, metadata)
-                # Инициализируем файл данных таблицы
-                utils.save_table_data(table_name, [])
-                cols_display = ", ".join([f"{c['name']}:{c['type']}" for c in metadata[table_name]])
-                print(f'Таблица "{table_name}" успешно создана со столбцами: {cols_display}')
-            except ValueError as e:
-                print(e)
-            continue
-
-        if cmd == "drop_table":
-            if len(args) != 2:
-                print(f"Некорректное значение: {' '.join(args[1:])}. Попробуйте снова.")
-                continue
-            table_name = args[1]
-            try:
-                metadata = core.drop_table(metadata, table_name)
-                utils.save_metadata(meta_file, metadata)
-                # Удаляем файл данных таблицы, если есть
-                try:
-                    _data_file_path(table_name).unlink(missing_ok=True)
-                except Exception:
-                    pass
-                print(f'Таблица "{table_name}" успешно удалена.')
-            except ValueError as e:
-                print(e)
-            continue
-
-        if cmd == "list_tables":
-            tables = core.list_tables(metadata)
-            if not tables:
-                print("(нет таблиц)")
-            else:
-                for t in tables:
-                    print(f"- {t}")
-            continue
-
-        # Неизвестная команда
-        print(f"Функции {cmd} нет. Попробуйте снова.")
+        _process_command(user_input, metadata, meta_file)
 

@@ -3,18 +3,25 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, List
 
+from ..decorators import confirm_action, handle_db_errors
 
 ALLOWED_TYPES = {"int", "str", "bool"}
 
 
-def _ensure_table_exists(metadata: Dict[str, List[Dict[str, str]]], table_name: str) -> None:
+def _ensure_table_exists(
+    metadata: Dict[str, List[Dict[str, str]]],
+    table_name: str,
+) -> None:
     if table_name not in metadata:
         raise ValueError(f'Таблица "{table_name}" не существует.')
 
 
-def _schema(metadata: Dict[str, List[Dict[str, str]]], table_name: str) -> List[Dict[str, str]]:
+def _schema(
+    metadata: Dict[str, List[Dict[str, str]]],
+    table_name: str,
+) -> List[Dict[str, str]]:
     _ensure_table_exists(metadata, table_name)
     schema = metadata[table_name]
     if not isinstance(schema, list) or not schema:
@@ -32,20 +39,20 @@ def _schema_map(schema: List[Dict[str, str]]) -> Dict[str, str]:
 def _coerce_value(value: Any, expected_type: str) -> Any:
     if expected_type == "int":
         if isinstance(value, bool):
-            raise ValueError(f"Ожидался тип int, получен bool")
+            raise ValueError("Ожидался тип int, получен bool")
         if isinstance(value, int):
             return value
-        raise ValueError(f"Ожидался тип int")
+        raise ValueError("Ожидался тип int")
 
     if expected_type == "str":
         if isinstance(value, str):
             return value
-        raise ValueError(f"Ожидался тип str")
+        raise ValueError("Ожидался тип str")
 
     if expected_type == "bool":
         if isinstance(value, bool):
             return value
-        raise ValueError(f"Ожидался тип bool")
+        raise ValueError("Ожидался тип bool")
 
     raise ValueError(f"Некорректный тип данных: {expected_type}")
 
@@ -75,14 +82,20 @@ def _normalize_columns(columns: List[str]) -> List[Dict[str, str]]:
             raise ValueError(f"Некорректное значение: {col}. Попробуйте снова.")
         if typ not in ALLOWED_TYPES:
             raise ValueError(f"Некорректное значение: {col}. Попробуйте снова.")
-        # Игнорируем пользовательский столбец с именем id; ID будет добавлен автоматически
+        # Игнорируем пользовательский столбец с именем id;
+        # ID будет добавлен автоматически
         if name.lower() == "id":
             continue
         result.append({"name": name, "type": typ})
     return result
 
 
-def create_table(metadata: Dict[str, List[Dict[str, str]]], table_name: str, columns: List[str]) -> Dict:
+@handle_db_errors
+def create_table(
+    metadata: Dict[str, List[Dict[str, str]]],
+    table_name: str,
+    columns: List[str],
+) -> Dict:
     """Создаёт схему таблицы и возвращает обновлённые метаданные.
 
     Автоматически добавляет `ID:int` в начало списка столбцов.
@@ -98,8 +111,13 @@ def create_table(metadata: Dict[str, List[Dict[str, str]]], table_name: str, col
     return metadata
 
 
+@confirm_action("удаление таблицы")
+@handle_db_errors
 def drop_table(metadata: Dict[str, List[Dict[str, str]]], table_name: str) -> Dict:
-    """Drop the table from metadata, or raise ValueError if not found."""
+    """Удаляет таблицу из метаданных.
+
+    Если таблица не найдена — возбуждает ValueError.
+    """
     if table_name not in metadata:
         raise ValueError(f'Таблица "{table_name}" не существует.')
     del metadata[table_name]
@@ -110,15 +128,16 @@ def list_tables(metadata: Dict[str, List[Dict[str, str]]]) -> List[str]:
     return list(metadata.keys())
 
 
+@handle_db_errors
 def insert(
     metadata: Dict[str, List[Dict[str, str]]],
     table_name: str,
     values: List[Any],
     table_data: List[Dict[str, Any]] | None = None,
 ) -> tuple[List[Dict[str, Any]], int]:
-    """Insert a new row into table_data according to metadata schema.
+    """Добавляет новую строку в table_data согласно схеме таблицы из metadata.
 
-    Returns (updated_table_data, new_id).
+    Возвращает (обновлённые_данные_таблицы, новый_id).
     """
 
     schema = _schema(metadata, table_name)
@@ -151,15 +170,21 @@ def insert(
     return data, new_id
 
 
+@handle_db_errors
 def select(
     table_data: List[Dict[str, Any]],
     where_clause: Dict[str, Any] | None = None,
 ) -> List[Dict[str, Any]]:
     if not where_clause:
         return list(table_data)
-    return [row for row in table_data if isinstance(row, dict) and _match_where(row, where_clause)]
+    return [
+        row
+        for row in table_data
+        if isinstance(row, dict) and _match_where(row, where_clause)
+    ]
 
 
+@handle_db_errors
 def update(
     metadata: Dict[str, List[Dict[str, str]]],
     table_name: str,
@@ -204,6 +229,8 @@ def update(
     return new_data, updated_ids
 
 
+@confirm_action("удаление записи")
+@handle_db_errors
 def delete(
     table_data: List[Dict[str, Any]],
     where_clause: Dict[str, Any],
@@ -227,6 +254,7 @@ def delete(
     return new_data, deleted_ids
 
 
+@handle_db_errors
 def table_info(
     metadata: Dict[str, List[Dict[str, str]]],
     table_name: str,

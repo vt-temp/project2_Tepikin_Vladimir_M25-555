@@ -79,6 +79,30 @@
 Количество записей: 0
 ```
 
+## Декораторы (Specification4)
+
+Добавлены декораторы (см. `src/decorators.py`):
+
+- Централизованная обработка ошибок (`ValueError`, `KeyError`, `FileNotFoundError`).
+- Подтверждение опасных операций: `drop_table` и `delete`.
+- Замер времени выполнения: операции `insert` и `select` печатают длительность.
+- Кэширование `select`: повторяющиеся запросы к неизменённым данным берутся из кэша; кэш сбрасывается после операций записи.
+
+Пример подтверждения удаления:
+
+```bash
+>>> Введите команду: drop_table users
+Вы уверены, что хотите выполнить "удаление таблицы"? [y/n]: n
+Операция отменена.
+```
+
 ## Asciinema
 
-TODO: добавьте запись asciinema (установка пакета, запуск `database`, демонстрация create/insert/select/update/delete/info) и вставьте ссылку сюда.
+TODO: добавьте запись asciinema и вставьте ссылку сюда.
+
+Идея для финальной демонстрации:
+
+1. `poetry install`, затем `poetry run database`.
+2. `create_table users name:str age:int is_active:bool`.
+3. `insert ...`, затем `select ...` (видно сообщение со временем выполнения).
+4. `delete from users where ID = 1` и `drop_table users` (видно подтверждение `[y/n]`).

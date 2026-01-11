@@ -31,9 +31,9 @@ def save_metadata(filepath: str, data: Any) -> None:
 
 
 def load_table_data(table_name: str) -> list[dict[str, Any]]:
-    """Load table rows from data/<table_name>.json.
+    """Загружает строки таблицы из data/<table_name>.json.
 
-    Returns an empty list if the file doesn't exist.
+    Если файл отсутствует, возвращает пустой список.
     """
 
     filepath = _data_dir() / f"{table_name}.json"
@@ -49,7 +49,7 @@ def load_table_data(table_name: str) -> list[dict[str, Any]]:
 
 
 def save_table_data(table_name: str, data: list[dict[str, Any]]) -> None:
-    """Persist table rows to data/<table_name>.json."""
+    """Сохраняет строки таблицы в data/<table_name>.json."""
 
     _data_dir().mkdir(parents=True, exist_ok=True)
     filepath = _data_dir() / f"{table_name}.json"

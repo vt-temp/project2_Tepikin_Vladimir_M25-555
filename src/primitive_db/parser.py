@@ -5,17 +5,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
-
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def parse_scalar(value_str: str) -> Any:
-    """Parse a scalar value.
+    """Парсит скалярное значение.
 
-    Rules (per spec simplification):
-    - strings must be quoted with double quotes
-    - ints are digits (optionally signed)
-    - bools are true/false (case-insensitive)
+    Правила (упрощение по спецификации):
+    - строки должны быть в двойных кавычках
+    - int — целые числа (возможен знак)
+    - bool — true/false (регистронезависимо)
     """
 
     s = value_str.strip()
@@ -35,10 +34,10 @@ def parse_scalar(value_str: str) -> Any:
 
 
 def _split_comma_separated_preserving_quotes(text: str) -> list[str]:
-    """Split by commas, but keep quoted substrings intact.
+    """Разбивает строку по запятым, сохраняя цельные фрагменты в кавычках.
 
-    Unlike csv.reader, this keeps the surrounding quotes in each item
-    so downstream parsing (parse_scalar) can reliably distinguish strings.
+    В отличие от csv.reader, сохраняет внешние кавычки у каждого элемента,
+    чтобы дальнейший разбор (parse_scalar) корректно отличал строки.
     """
 
     s = text.strip()
@@ -81,9 +80,9 @@ def _split_comma_separated_preserving_quotes(text: str) -> list[str]:
 
 
 def parse_values_list(values_text: str) -> list[Any]:
-    """Parse text inside values(...).
+    """Парсит текст внутри values(...).
 
-    Example: '"Sergei", 28, true' -> ["Sergei", 28, True]
+    Пример: '"Sergei", 28, true' -> ["Sergei", 28, True]
     """
 
     items = _split_comma_separated_preserving_quotes(values_text.strip())
@@ -93,7 +92,7 @@ def parse_values_list(values_text: str) -> list[Any]:
 
 
 def parse_where_clause(where_text: str) -> dict[str, Any]:
-    """Parse WHERE clause like: 'age = 28' -> {'age': 28}."""
+    """Парсит WHERE-условие вида: 'age = 28' -> {'age': 28}."""
 
     m = re.fullmatch(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*", where_text)
     if not m:
@@ -108,7 +107,7 @@ def parse_where_clause(where_text: str) -> dict[str, Any]:
 
 
 def parse_set_clause(set_text: str) -> dict[str, Any]:
-    """Parse SET clause like: 'age = 29, is_active = false'."""
+    """Парсит SET-условие вида: 'age = 29, is_active = false'."""
 
     assignments = _split_comma_separated_preserving_quotes(set_text.strip())
     result: dict[str, Any] = {}
