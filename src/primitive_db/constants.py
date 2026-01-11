@@ -6,11 +6,19 @@ from pathlib import Path
 
 # --- Paths / storage layout ---
 PACKAGE_DIR: Path = Path(__file__).resolve().parent
+PROJECT_ROOT: Path = next(
+    (
+        p
+        for p in (PACKAGE_DIR, *PACKAGE_DIR.parents)
+        if (p / "pyproject.toml").exists()
+    ),
+    PACKAGE_DIR.parent.parent,
+)
 DB_META_FILENAME: str = "db_meta.json"
 DATA_DIRNAME: str = "data"
 TABLE_FILE_SUFFIX: str = ".json"
 
-DATA_DIR: Path = PACKAGE_DIR / DATA_DIRNAME
+DATA_DIR: Path = PROJECT_ROOT / DATA_DIRNAME
 DB_META_PATH: Path = DATA_DIR / DB_META_FILENAME
 
 

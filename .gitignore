@@ -43,3 +43,4 @@ htmlcov/
 Specification*.md
 test*.py
 data/*
+!data/.gitkeep
