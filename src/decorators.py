@@ -3,9 +3,10 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from functools import wraps
-from typing import Any, TypeVar
+from typing import Any, ParamSpec, TypeVar
 
 T = TypeVar("T")
+P = ParamSpec("P")
 
 
 def handle_db_errors(func: Callable[..., T]) -> Callable[..., T | None]:
@@ -17,6 +18,7 @@ def handle_db_errors(func: Callable[..., T]) -> Callable[..., T | None]:
 
     @wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> T | None:
+        """Внутренняя обёртка: перехватывает ошибки и печатает сообщение."""
         try:
             return func(*args, **kwargs)
         except FileNotFoundError:
@@ -41,8 +43,10 @@ def confirm_action(
     """Фабрика декораторов, запрашивающая подтверждение опасной операции."""
 
     def decorator(func: Callable[..., T]) -> Callable[..., T | None]:
+        """Декоратор, добавляющий запрос подтверждения перед вызовом func."""
         @wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> T | None:
+            """Внутренняя обёртка: спрашивает подтверждение и вызывает func."""
             answer = input(
                 f'Вы уверены, что хотите выполнить "{action_name}"? [y/n]: '
             ).strip().lower()
@@ -61,6 +65,7 @@ def log_time(func: Callable[..., T]) -> Callable[..., T]:
 
     @wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> T:
+        """Внутренняя обёртка: замеряет время выполнения и печатает результат."""
         start = time.monotonic()
         try:
             return func(*args, **kwargs)
@@ -84,6 +89,7 @@ def create_cacher() -> Callable[[Any, Callable[[], T]], T]:
     cache: dict[Any, Any] = {}
 
     def cache_result(key: Any, value_func: Callable[[], T]) -> T:
+        """Вернуть значение по ключу из кэша или вычислить его через value_func."""
         if key in cache:
             return cache[key]
         value = value_func()
@@ -91,7 +97,36 @@ def create_cacher() -> Callable[[Any, Callable[[], T]], T]:
         return value
 
     def clear() -> None:
+        """Очистить внутренний словарь кэша."""
         cache.clear()
 
     cache_result.clear = clear  # type: ignore[attr-defined]
     return cache_result
+
+
+def return_default_on(
+    *exceptions: type[BaseException],
+    default_factory: Callable[[], T],
+) -> Callable[[Callable[P, T]], Callable[P, T]]:
+    """Фабрика декораторов: при исключении вернуть значение по умолчанию.
+
+    Полезно для устранения повторяющихся блоков вида:
+    try: ... except FileNotFoundError: return <default>
+    """
+
+    if not exceptions:
+        raise ValueError("Не указаны исключения для return_default_on")
+
+    def decorator(func: Callable[P, T]) -> Callable[P, T]:
+        """Декоратор, возвращающий значение по умолчанию при указанных исключениях."""
+        @wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
+            """Внутренняя обёртка: ловит исключения и возвращает default_factory()."""
+            try:
+                return func(*args, **kwargs)
+            except exceptions:
+                return default_factory()
+
+        return wrapper
+
+    return decorator

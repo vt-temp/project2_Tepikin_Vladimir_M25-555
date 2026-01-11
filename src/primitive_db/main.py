@@ -4,6 +4,7 @@ from .engine import run
 
 
 def main() -> None:
+    """Точка входа CLI-приложения: запускает основной цикл БД."""
     run()
 
 

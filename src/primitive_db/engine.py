@@ -7,9 +7,11 @@ import shlex
 from pathlib import Path
 from typing import Any, List
 
-from ..decorators import create_cacher, handle_db_errors, log_time
+from ..decorators import create_cacher, handle_db_errors, log_time, return_default_on
 from . import core, parser, utils
+from .constants import DB_META_PATH, table_data_path
 
+# prettytable — необязательная зависимость для красивого вывода таблиц.
 try:
     from prettytable import PrettyTable
 except ModuleNotFoundError:  # pragma: no cover
@@ -20,6 +22,7 @@ _select_cache = create_cacher()
 
 
 def welcome() -> None:
+    """Печатает приветствие и краткую справку по доступным командам."""
     print("database")
     print()
     print("***Операции с данными***")
@@ -65,21 +68,31 @@ def print_help() -> None:
 
 
 def _meta_path() -> str:
-    return str(Path(__file__).resolve().parent / "db_meta.json")
+    """Вернуть путь к файлу метаданных БД (db_meta.json) в виде строки."""
+    return str(DB_META_PATH)
 
 
 def _data_file_path(table_name: str) -> Path:
-    return Path(__file__).resolve().parent / "data" / f"{table_name}.json"
+    """Вернуть путь к файлу данных таблицы по имени таблицы."""
+    return table_data_path(table_name)
 
 
+def _missing_mtime() -> int | None:
+    """Значение mtime по умолчанию, если файл отсутствует."""
+    return None
+
+
+@return_default_on(FileNotFoundError, default_factory=_missing_mtime)
 def _safe_mtime_ns(path: Path) -> int | None:
-    try:
-        return path.stat().st_mtime_ns
-    except FileNotFoundError:
-        return None
+    """Вернуть mtime файла в наносекундах или None, если файла нет."""
+    return path.stat().st_mtime_ns
 
 
 def _render_rows(schema: list[dict[str, str]], rows: list[dict[str, Any]]) -> None:
+    """Отобразить строки в виде таблицы (prettytable).
+
+    Используется для вывода результата select.
+    """
     if PrettyTable is None:
         raise ValueError(
             "Библиотека prettytable не установлена. Установите зависимость и повторите."
@@ -98,12 +111,14 @@ def _render_rows(schema: list[dict[str, str]], rows: list[dict[str, Any]]) -> No
 def _where_key(
     where_clause: dict[str, Any] | None,
 ) -> tuple[tuple[str, Any], ...] | None:
+    """Преобразовать where_clause в хэшируемый ключ для кэша select."""
     if not where_clause:
         return None
     return tuple(sorted(where_clause.items(), key=lambda kv: kv[0]))
 
 
 def _invalidate_select_cache() -> None:
+    """Сбросить кэш результатов select (например, после insert/update/delete)."""
     _select_cache.clear()  # type: ignore[attr-defined]
 
 
@@ -113,6 +128,7 @@ def _compute_select(
     metadata: dict,
     where_clause: dict[str, Any] | None,
 ) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    """Вычислить (schema, rows) для select без использования кэша."""
     table_data = utils.load_table_data(table_name)
     rows = core.select(table_data, where_clause=where_clause)
     if rows is None:
@@ -125,6 +141,7 @@ def _compute_select(
 
 @log_time
 def insert(*, user_input: str, metadata: dict) -> None:
+    """Разобрать команду insert и записать новую строку в файл данных таблицы."""
     m = re.fullmatch(
         r"\s*insert\s+into\s+([A-Za-z_][A-Za-z0-9_]*)\s+values\s*\((.*)\)\s*",
         user_input,
@@ -146,6 +163,7 @@ def insert(*, user_input: str, metadata: dict) -> None:
 
 @log_time
 def select(*, user_input: str, metadata: dict, meta_file: str) -> None:
+    """Разобрать команду select и вывести строки, используя кэш при возможности."""
     m = re.fullmatch(
         r"\s*select\s+from\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+where\s+(.+))?\s*",
         user_input,
@@ -178,6 +196,7 @@ def select(*, user_input: str, metadata: dict, meta_file: str) -> None:
 
 @handle_db_errors
 def _process_command(user_input: str, metadata: dict, meta_file: str) -> None:
+    """Обработать одну пользовательскую команду и выполнить соответствующую операцию."""
     cmd = user_input.strip().split(maxsplit=1)[0]
 
     if cmd == "insert":
@@ -272,7 +291,7 @@ def _process_command(user_input: str, metadata: dict, meta_file: str) -> None:
         print(f"Количество записей: {count}")
         return
 
-    # --- Table management ---
+    # --- Управление таблицами ---
     args: List[str] = shlex.split(user_input)
 
     if cmd == "create_table":

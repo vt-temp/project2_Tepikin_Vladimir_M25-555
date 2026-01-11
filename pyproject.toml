@@ -9,6 +9,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "prettytable>=3.9.0",
+    "asciinema (>=2.4.0,<3.0.0)",
 ]
 
 
