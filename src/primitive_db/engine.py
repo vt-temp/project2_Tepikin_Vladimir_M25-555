@@ -7,9 +7,9 @@ import shlex
 from pathlib import Path
 from typing import Any, List
 
-from ..decorators import create_cacher, handle_db_errors, log_time, return_default_on
 from . import core, parser, utils
 from .constants import DB_META_PATH, table_data_path
+from .decorators import create_cacher, handle_db_errors, log_time, return_default_on
 
 # prettytable — необязательная зависимость для красивого вывода таблиц.
 try:

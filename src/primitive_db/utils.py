@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..decorators import return_default_on
 from .constants import DATA_DIR, table_data_path
+from .decorators import return_default_on
 
 
 def _data_dir() -> Path:
