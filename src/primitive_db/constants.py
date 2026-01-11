@@ -10,8 +10,8 @@ DB_META_FILENAME: str = "db_meta.json"
 DATA_DIRNAME: str = "data"
 TABLE_FILE_SUFFIX: str = ".json"
 
-DB_META_PATH: Path = PACKAGE_DIR / DB_META_FILENAME
 DATA_DIR: Path = PACKAGE_DIR / DATA_DIRNAME
+DB_META_PATH: Path = DATA_DIR / DB_META_FILENAME
 
 
 def table_data_path(table_name: str) -> Path:

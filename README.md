@@ -27,7 +27,7 @@
 Таблица "users" успешно удалена.
 ```
 
-Метаданные таблиц сохраняются в `src/primitive_db/db_meta.json`.
+Метаданные таблиц сохраняются в `src/primitive_db/data/db_meta.json`.
 
 ## CRUD-операции
 
